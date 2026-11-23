@@ -1,0 +1,42 @@
+# --- Python (producers/, future engines/spark jobs) ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# --- Spark / lakehouse local artifacts (Phase 2) ---
+spark-warehouse/
+metastore_db/
+derby.log
+*.crc
+_SUCCESS
+checkpoints/
+
+# --- Rust (Phase 2, engines/rust/) ---
+target/
+
+# --- Local data: the lakehouse lives in SeaweedFS, not in the repo ---
+data/
+*.parquet
+*.avro
+
+# --- Secrets. Local dev creds live in docker-compose.yml; see docs/versions.md.
+#     Anything pointing at a real endpoint belongs in .env, which stays untracked. ---
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# --- Editors / OS ---
+.idea/
+.vscode/
+.DS_Store
+*.swp
+
+# --- Logs ---
+*.log

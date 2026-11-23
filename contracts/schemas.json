@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dispatch-eta-lakehouse/contracts/schemas.json",
+  "title": "Dispatch ETA Lakehouse - Phase 1 data contracts",
+  "description": "Engine-agnostic contracts for the streaming payloads and the serving-layer key space. Consumed by the Spark transforms, the Rust engine and the serving API alike; no runtime reads this file, it is the single source of truth that each implementation is validated against.",
+  "$defs": {
+    "zone_id": {
+      "type": "string",
+      "pattern": "^zone_[0-9]{3}$",
+      "description": "Geographic dispatch zone. Three zones are seeded."
+    },
+    "event_timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "description": "RFC 3339 / ISO 8601 UTC instant at which the event occurred, not when it was received. The producer deliberately emits some of these out of order, so every consumer must treat this as event time and apply a watermark rather than assuming arrival order."
+    },
+    "order_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "name", "quantity", "unit_price"],
+      "properties": {
+        "item_id": { "type": "string", "pattern": "^mi_[0-9]{3}$" },
+        "name": { "type": "string", "minLength": 1 },
+        "quantity": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "unit_price": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "order_lifecycle_events": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "event_id",
+        "order_id",
+        "consumer_id",
+        "merchant_id",
+        "dasher_id",
+        "zone_id",
+        "status",
+        "items",
+        "total_amount",
+        "event_timestamp"
+      ],
+      "properties": {
+        "event_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique per emission. NOT a reliable idempotency key on the wire: the producer replays a share of prior values on purpose, so consumers must deduplicate on it."
+        },
+        "order_id": { "type": "string", "pattern": "^o_[0-9a-f]{12}$" },
+        "consumer_id": { "type": "string", "pattern": "^c_[0-9]{3}$" },
+        "merchant_id": { "type": "string", "pattern": "^m_[0-9]{3}$" },
+        "dasher_id": {
+          "type": ["string", "null"],
+          "pattern": "^d_[0-9]{3}$",
+          "description": "Null until the order reaches DASHER_ASSIGNED."
+        },
+        "zone_id": { "$ref": "#/$defs/zone_id" },
+        "status": {
+          "type": "string",
+          "enum": [
+            "ORDER_PLACED",
+            "MERCHANT_CONFIRMED",
+            "DASHER_ASSIGNED",
+            "FOOD_PICKED_UP",
+            "DELIVERED",
+            "CANCELLED"
+          ],
+          "description": "Happy path runs in listed order. CANCELLED is terminal and may follow any non-terminal state."
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "items": { "$ref": "#/$defs/order_item" }
+        },
+        "total_amount": { "type": "number", "exclusiveMinimum": 0 },
+        "event_timestamp": { "$ref": "#/$defs/event_timestamp" }
+      }
+    },
+    "dasher_telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "dasher_id", "zone_id", "status", "event_timestamp"],
+      "properties": {
+        "event_id": { "type": "string", "format": "uuid" },
+        "dasher_id": { "type": "string", "pattern": "^d_[0-9]{3}$" },
+        "zone_id": { "$ref": "#/$defs/zone_id" },
+        "status": {
+          "type": "string",
+          "enum": ["AVAILABLE", "ON_DELIVERY"]
+        },
+        "event_timestamp": { "$ref": "#/$defs/event_timestamp" }
+      }
+    }
+  },
+  "kafka_topics": {
+    "order_lifecycle_events": {
+      "schema": "#/$defs/order_lifecycle_events",
+      "partitions": 3,
+      "partition_key": "order_id",
+      "key_rationale": "Keying on order_id keeps one order's state transitions inside a single partition, so a consumer sees them in order even though arrival across partitions is unordered.",
+      "produced_by": "producers/stream_simulator.py"
+    },
+    "dasher_telemetry": {
+      "schema": "#/$defs/dasher_telemetry",
+      "partitions": 3,
+      "partition_key": "dasher_id",
+      "key_rationale": "Per-dasher ordering is what makes AVAILABLE -> ON_DELIVERY transitions interpretable.",
+      "produced_by": "producers/stream_simulator.py"
+    },
+    "marketplace.public.{table}": {
+      "schema": "debezium-envelope",
+      "partitions": 3,
+      "partition_key": "primary key of the source row",
+      "tables": ["consumers", "merchants", "menu_items", "dashers"],
+      "notes": "Debezium CDC, schemaless JSON envelope with before/after/op/source. REPLICA IDENTITY FULL is set on all four tables so `before` is populated on update and delete. Numerics arrive as JSON numbers, not base64, because decimal.handling.mode is double."
+    }
+  },
+  "data_quality": {
+    "description": "Defects the producer injects deliberately. Phase 2 transforms are expected to handle all three; these are the contract's test fixtures, not accidents.",
+    "duplicate_event_id": {
+      "rate": 0.05,
+      "handling": "Deduplicate on event_id within the watermark window."
+    },
+    "late_arriving_events": {
+      "rate": 0.05,
+      "lateness": "10-20 minutes behind wall clock",
+      "handling": "Event-time windowing with a watermark of at least 20 minutes, or route to a late-data sink."
+    },
+    "malformed_payloads": {
+      "rate": 0.02,
+      "shape": "Raw non-JSON bytes on the same topics",
+      "handling": "Deserialization must not fail the stream. Route to a dead-letter path."
+    }
+  },
+  "redis_keys": {
+    "description": "Serving-layer key space. Written by the streaming jobs, read by serving/.",
+    "merchant:eta:{merchant_id}": {
+      "key_pattern": "merchant:eta:{merchant_id}",
+      "example": "merchant:eta:m_001",
+      "type": "string",
+      "value": {
+        "type": "number",
+        "unit": "minutes",
+        "description": "Current predicted end-to-end ETA for the merchant, blending the Postgres prep_time_baseline_mins with observed throughput."
+      },
+      "ttl_seconds": 300,
+      "written_by": "engines/spark/jobs"
+    },
+    "zone:surge:{zone_id}": {
+      "key_pattern": "zone:surge:{zone_id}",
+      "example": "zone:surge:zone_001",
+      "type": "string",
+      "value": {
+        "type": "number",
+        "minimum": 1.0,
+        "description": "Surge multiplier for the zone, derived from open orders against AVAILABLE dashers. 1.0 means no surge."
+      },
+      "ttl_seconds": 120,
+      "written_by": "engines/spark/jobs"
+    }
+  }
+}

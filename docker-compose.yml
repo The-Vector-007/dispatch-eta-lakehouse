@@ -1,0 +1,165 @@
+# Phase 1 ingest substrate. Every image is pinned: the broker, the Connect runtime and
+# (later) the PySpark Kafka connector all speak the same protocol generation, and a
+# floating tag silently breaking that alignment is the exact failure we cannot debug
+# from a stack trace. See docs/versions.md for the pin rationale.
+
+name: dispatch-eta-lakehouse
+
+services:
+  kafka:
+    image: apache/kafka:4.4.0
+    container_name: kafka
+    # KAFKA_CONTROLLER_QUORUM_VOTERS resolves this name, so it must be stable.
+    hostname: kafka
+    ports:
+      - "19092:19092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+      # CONTROLLER is listened on but never advertised - combined-mode requirement.
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_NUM_PARTITIONS: 3
+      # Every internal topic has to come down to RF=1 on a single broker.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Kafka 4.x only. Defaults to 3 and wedges a one-broker cluster at startup.
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xmx512M -Xms256M
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      # This image ships no curl, so probe with the bundled CLI instead.
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 20s
+
+  postgres:
+    image: postgres:16
+    container_name: postgres
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: marketplace_ops
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: password
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=4
+      - -c
+      - max_wal_senders=4
+      - -c
+      - shared_buffers=128MB
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d marketplace_ops"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  connect:
+    # quay.io is Debezium's live registry; Docker Hub stops at 3.0.0.Final.
+    image: quay.io/debezium/connect:3.7.1.Final
+    container_name: connect
+    ports:
+      - "8083:8083"
+    environment:
+      BOOTSTRAP_SERVERS: kafka:9092
+      GROUP_ID: "1"
+      CONFIG_STORAGE_TOPIC: connect_configs
+      OFFSET_STORAGE_TOPIC: connect_offsets
+      STATUS_STORAGE_TOPIC: connect_statuses
+      CONFIG_STORAGE_REPLICATION_FACTOR: "1"
+      OFFSET_STORAGE_REPLICATION_FACTOR: "1"
+      STATUS_STORAGE_REPLICATION_FACTOR: "1"
+      # This image's heap var is HEAP_OPTS, not KAFKA_HEAP_OPTS.
+      HEAP_OPTS: -Xmx512M -Xms256M
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8083/connectors >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+
+  seaweedfs:
+    # Stands in for MinIO, whose community images are no longer anonymously pullable.
+    # Host ports keep the original 9000/9001 contract despite different native ports.
+    image: chrislusf/seaweedfs:4.55
+    container_name: seaweedfs
+    ports:
+      - "9000:8333"
+      - "9001:8888"
+    command: server -dir=/data -s3 -s3.config=/etc/seaweedfs/s3config.json
+    volumes:
+      - seaweedfs_data:/data
+      - ./infra/seaweedfs/s3config.json:/etc/seaweedfs/s3config.json:ro
+    healthcheck:
+      # 403 is the healthy answer: it proves the S3 API is listening and enforcing
+      # s3config.json. Only a connection failure (code 000) should fail the check.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://localhost:8333/ | grep -qE '200|403'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  s3-init:
+    # Replaces the minio/mc one-shot. Idempotent so repeated `make up` is safe.
+    # Behind a profile because `compose up --wait` counts a container that exits as a
+    # failed start, even on exit 0. `make up` runs it explicitly instead.
+    image: amazon/aws-cli:latest
+    profiles: ["init"]
+    restart: "no"
+    environment:
+      AWS_ACCESS_KEY_ID: minioadmin
+      AWS_SECRET_ACCESS_KEY: minioadmin
+      AWS_DEFAULT_REGION: us-east-1
+    entrypoint: ["/bin/sh", "-c"]
+    command: >
+      "aws --endpoint-url http://seaweedfs:8333 s3 mb s3://lakehouse || true;
+       aws --endpoint-url http://seaweedfs:8333 s3 ls"
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    container_name: redis
+    ports:
+      - "6379:6379"
+    # Hard cap: this box has 7.8Gi total and Phase 2 needs the headroom for Spark.
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kafka_data:
+  postgres_data:
+  seaweedfs_data:
+  redis_data:
