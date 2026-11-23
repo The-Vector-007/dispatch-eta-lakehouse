@@ -1,0 +1,20 @@
+[project]
+name = "dispatch-eta-lakehouse"
+version = "0.1.0"
+requires-python = ">=3.12"
+# pyspark and spark-sql-kafka-0-10_2.13 must stay equal, and delta-spark must stay equal to
+# delta-spark_2.13. The JVM side of those pins lives in engines/spark/session.py; moving one
+# without the other is the failure mode this comment exists to prevent. See docs/versions.md.
+dependencies = [
+    # 4.2.0 because delta-spark 4.4.1's JAR is compiled against spark-sql_2.13:4.2.0.
+    # Delta's declared range (pyspark<=4.2.0,>=4.0.1) is looser than its real binary
+    # compatibility: on 4.1.2 a Delta write dies with NoSuchMethodError on a Spark internal.
+    "pyspark==4.2.0",
+    "delta-spark==4.4.1",
+    "confluent-kafka>=2.16",
+    "redis>=5.0",
+]
+
+# Not a library: `engines.*` is imported from the repo root, nothing is built or installed.
+[tool.uv]
+package = false

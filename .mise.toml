@@ -1,0 +1,16 @@
+# Both versions are already installed locally; this activates them for this directory.
+# Repo-local rather than `mise use -g` so the project does not depend on a global default.
+# The java entry is what sets JAVA_HOME, which PySpark needs to start a JVM.
+[tools]
+python = "3.12.14"
+java = "temurin-21.0.12+101.0.LTS"
+
+[env]
+# Put the uv-managed .venv on PATH on cd, so a bare `python` has the project deps.
+# No `create` on purpose: uv owns this directory via `uv sync`. When .venv is missing mise
+# warns and names the command to run, which is what we want on a fresh clone.
+_.python.venv = { path = ".venv" }
+
+# Without this, uv builds .venv from an interpreter it downloads itself and the pin above
+# governs nothing. Points uv sync / uv run at mise's interpreter instead.
+UV_PYTHON = { value = "{{ tools.python.path }}", tools = true }

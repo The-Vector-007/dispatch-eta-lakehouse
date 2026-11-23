@@ -56,12 +56,57 @@ Host ports preserve the original contract: **9000** is the S3 API (container 833
 Credentials stay `minioadmin`/`minioadmin` so the S3 config is a drop-in if MinIO becomes
 available again.
 
-## Phase 2 alignment target
+## Phase 2 (Spark) pins
 
-PySpark's Kafka connector is not independently versionable --
-`org.apache.spark:spark-sql-kafka-0-10_2.13:<version>` **must** match the PySpark version
-exactly. Current PySpark is 4.3.0. Pin whichever version Phase 2 selects in both places,
-and keep it at or below the broker's 4.4.0.
+Standardised on **Spark 4.2.0 / Scala 2.13**. Python pins live in `pyproject.toml`, the
+matching JVM coordinates in `engines/spark/session.py`, and the toolchain in `.mise.toml`.
+
+| Piece | Pin | Why |
+|---|---|---|
+| Python | `3.12.14` | pyspark 4.2.0 classifiers cover 3.10-3.14 |
+| Java | `temurin-21.0.12+101.0.LTS` | Spark 4.x requires 17+ |
+| `pyspark` | `4.2.0` | the Spark that delta-spark 4.4.1 is compiled against |
+| `delta-spark` | `4.4.1` | its POM declares `spark-sql_2.13:4.2.0` |
+| `spark-sql-kafka-0-10_2.13` | `4.2.0` | **must equal** the pyspark pin |
+| `delta-spark_2.13` | `4.4.1` | **must equal** the delta-spark pin |
+| `hadoop-aws` | `3.5.0` | **must equal** `spark-parent_2.13:4.2.0`'s `<hadoop.version>` |
+
+Three rules, each learned from a failure mode that does not name itself:
+
+1. **`pyspark` == `spark-sql-kafka-0-10_2.13`.** The connector is not independently
+   versionable.
+2. **`hadoop-aws` tracks Spark's bundled Hadoop**, read from the `spark-parent` POM --
+   3.5.0 for Spark 4.2.0, 3.4.2 for Spark 4.1.x, 3.3.4 for Spark 3.5.x. It moves on *every*
+   Spark minor, so re-read the POM on each bump.
+3. **Scala suffix follows the Spark major.** Spark 4.x is Scala 2.13 only, so `_2.12`
+   artifacts silently belong to the 3.5.x line.
+
+### Delta's declared range is NOT its real compatibility
+
+`delta-spark` is the binding constraint, and its PyPI metadata is **too permissive to trust**.
+4.4.1 declares `pyspark<=4.2.0,>=4.0.1`, but its JAR is compiled against `spark-sql_2.13:4.2.0`.
+Running it on PySpark 4.1.2 installs and imports fine, then dies on the first Delta *write*:
+
+```
+java.lang.NoSuchMethodError: 'void org.apache.spark.sql.execution.datasources
+  .DataSourceUtils$.mergeWriteOptionsIntoHadoopConf(...)'
+```
+
+So pick the PySpark version from **Delta's POM**, not from its `requires_dist`:
+
+```
+curl -s https://repo1.maven.org/maven2/io/delta/delta-spark_2.13/<v>/delta-spark_2.13-<v>.pom \
+  | grep -A1 'spark-sql_2.13'
+```
+
+Observed mapping: delta 4.4.1 -> Spark 4.2.0 · 4.3.1/4.2.0/4.1.0 -> Spark 4.1.0 ·
+4.0.0 -> Spark 4.0.0 · 3.3.x -> Spark 3.5.x. Note PySpark 4.3.0 has *no* Delta release at all.
+
+`spark.delta.logStore.class` in `session.py` still uses the Delta 1.x class path
+(`org.apache.spark.sql.delta.storage.S3SingleDriverLogStore`). A Delta write to `s3a://`
+was verified working with it on 4.4.1, so it is left as-is; Delta's own default for the
+`s3a` scheme is the same single-driver store either way.
+
 
 ## On the inline credentials
 

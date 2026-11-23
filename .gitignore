@@ -40,3 +40,8 @@ data/
 
 # --- Logs ---
 *.log
+
+# --- Spark Ivy/Maven cache created by spark.jars.packages on first run ---
+.ivy2/
+.ivy2.5.2/
+spark-events/
