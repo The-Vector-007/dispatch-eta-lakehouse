@@ -23,7 +23,7 @@ def write_orders_batch(batch_df: DataFrame, batch_id: int):
 def write_telemetry_batch(batch_df: DataFrame, batch_id: int):
     
     if batch_df.isEmpty():
-            return
+        return
     
     batch_df.persist()
 

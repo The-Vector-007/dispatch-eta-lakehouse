@@ -3,6 +3,8 @@ from pyspark.sql.types import (
     StructField,
     StringType,
     IntegerType,
+    LongType,
+    BooleanType,
     DecimalType,
     ArrayType
 )
@@ -34,4 +36,22 @@ dasher_telemetry_schema = StructType([
     StructField("zone_id", StringType(), True),
     StructField("status", StringType(), True),
     StructField("event_timestamp", StringType(), True),
+])
+
+def debezium_envelope_schema(row_schema: StructType) -> StructType:
+    return StructType([
+        StructField("before", row_schema, True),
+        StructField("after", row_schema, True),
+        StructField("op", StringType(), True),
+        StructField("ts_ms", LongType(), True)
+    ])
+    
+menu_item_cdc_schema = StructType([
+    StructField("item_id", StringType(), True),
+    StructField("merchant_id", StringType(), True),
+    StructField("name", StringType(), True),
+    StructField("price", DecimalType(10, 2), True),
+    StructField("is_available", BooleanType(), True),
+    StructField("created_at", StringType(), True),
+    StructField("updated_at", StringType(), True),
 ])
