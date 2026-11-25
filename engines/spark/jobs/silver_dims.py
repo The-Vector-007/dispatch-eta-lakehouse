@@ -3,7 +3,7 @@ from pyspark.sql.functions import col, lit
 from delta import DeltaTable
 from engines.spark.session import get_spark_session
 from engines.spark.transforms.scd2 import parse_debezium_cdc, latest_per_key
-from engines.spark.schemas import menu_item_cdc_schema
+from engines.spark.schemas import menu_item_cdc_schema, merchant_cdc_schema, dasher_cdc_schema, consumer_cdc_schema
 
 DIM_MENU_ITEMS_PATH = "s3a://lakehouse/silver/dim_menu_items"
 
@@ -93,6 +93,32 @@ def write_menu_items_batch(batch_df: DataFrame, batch_id: int):
         staged_df.unpersist()
         
 
+def make_scd1_writer(schema, key_col: str, target_path: str):
+    def write_batch(batch_df: DataFrame, batch_id: int):
+        if batch_df.isEmpty():
+            return
+
+        spark = batch_df.sparkSession
+        staged_df = parse_debezium_cdc(batch_df, schema)
+        if staged_df.isEmpty():
+            return
+
+        staged_df = latest_per_key(staged_df, key_col)
+
+        if not DeltaTable.isDeltaTable(spark, target_path):
+            staged_df.write.format("delta").mode("overwrite").save(target_path)
+            return
+
+        (
+            DeltaTable.forPath(spark, target_path).alias("t")
+            .merge(staged_df.alias("s"), f"t.{key_col} = s.{key_col}")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute()
+        )
+    return write_batch
+        
+
 if __name__ == "__main__":
     spark = get_spark_session("silver-layer-dim-transformation")
     
@@ -113,16 +139,34 @@ if __name__ == "__main__":
         .start()
     )
     
-    menu_items_query.awaitTermination()
+    scd1_configs = [
+        ("marketplace.public.merchants", merchant_cdc_schema, "merchant_id", "dim_merchants"),
+        ("marketplace.public.dashers", dasher_cdc_schema, "dasher_id", "dim_dashers"),
+        ("marketplace.public.consumers", consumer_cdc_schema, "consumer_id", "dim_consumers"),
+    ]
     
-    if DeltaTable.isDeltaTable(spark, DIM_MENU_ITEMS_PATH):
-        (
-            spark.read.format("delta")
-            .load(DIM_MENU_ITEMS_PATH)
-            .select("item_id", "name", "price", "is_available", "effective_from", "effective_to", "is_current")
-            .orderBy("item_id", "effective_from")
-            .show(50, truncate=False)
+    queries = [menu_items_query]
+    
+    for topic, schema, key_col, table_name in scd1_configs:
+        stream_df = (
+            spark.readStream.format("kafka")
+            .option("kafka.bootstrap.servers", "localhost:19092")
+            .option("subscribe", topic)
+            .option("startingOffsets", "earliest")
+            .option("failOnDataLoss", "false")
+            .load()
         )
+        q = (
+            stream_df.writeStream
+            .foreachBatch(make_scd1_writer(schema, key_col, f"s3a://lakehouse/silver/{table_name}"))
+            .option("checkpointLocation", f"s3a://lakehouse/checkpoints/silver/{table_name}")
+            .trigger(availableNow=True)
+            .start()
+        )
+        queries.append(q)
+
+    for q in queries:
+        q.awaitTermination()
 
     spark.stop()
     

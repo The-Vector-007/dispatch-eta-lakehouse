@@ -55,3 +55,33 @@ menu_item_cdc_schema = StructType([
     StructField("created_at", StringType(), True),
     StructField("updated_at", StringType(), True),
 ])
+
+merchant_cdc_schema = StructType([
+    StructField("merchant_id", StringType(), True),
+    StructField("name", StringType(), True),
+    StructField("cuisine_type", StringType(), True),
+    StructField("zone_id", StringType(), True),
+    StructField("prep_time_baseline_mins", IntegerType(), True),
+    StructField("is_active", BooleanType(), True),
+    StructField("created_at", StringType(), True),
+    StructField("updated_at", StringType(), True),
+])
+
+dasher_cdc_schema = StructType([
+    StructField("dasher_id", StringType(), True),
+    StructField("name", StringType(), True),
+    StructField("zone_id", StringType(), True),
+    StructField("vehicle_type", StringType(), True),
+    StructField("status", StringType(), True),
+    StructField("created_at", StringType(), True),
+    StructField("updated_at", StringType(), True),
+])
+
+consumer_cdc_schema = StructType([
+    StructField("consumer_id", StringType(), True),
+    StructField("name", StringType(), True),
+    StructField("email", StringType(), True),
+    StructField("zone_id", StringType(), True),
+    StructField("created_at", StringType(), True),
+    StructField("updated_at", StringType(), True),
+])
