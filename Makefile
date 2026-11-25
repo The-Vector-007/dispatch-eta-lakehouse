@@ -4,7 +4,7 @@ COMPOSE := docker compose
 CONNECT := http://localhost:8083
 KAFKA   := /opt/kafka/bin
 
-.PHONY: up register-cdc produce down ps logs topics cdc-status
+.PHONY: up register-cdc produce down ps logs topics cdc-status sql sql-ui
 
 ## Bring the stack up and block until every service reports healthy.
 up:
@@ -28,6 +28,14 @@ produce:
 ## Tear down containers and volumes.
 down:
 	$(COMPOSE) --profile init down -v --remove-orphans
+
+## DuckDB REPL with the delta extension and SeaweedFS secret already configured.
+sql:
+	uv run python -i -c "from engines.duckdb.session import get_duckdb_connection, scan, table_uri; con = get_duckdb_connection(); print('con ready - try: scan(con, \"silver/dim_menu_items\").show()')"
+
+## DuckDB browser UI, wired to the lakehouse. Open the printed URL on the host.
+sql-ui:
+	uv run python -m engines.duckdb.ui
 
 # --- diagnostics ---
 

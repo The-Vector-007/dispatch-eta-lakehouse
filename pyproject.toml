@@ -13,6 +13,8 @@ dependencies = [
     "delta-spark==4.4.1",
     "confluent-kafka>=2.16",
     "redis>=5.0",
+    # in-process SQL over the Delta tables; read-only, Spark owns the writes
+    "duckdb>=2.0.1",
 ]
 
 # Not a library: `engines.*` is imported from the repo root, nothing is built or installed.

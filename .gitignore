@@ -45,3 +45,11 @@ data/
 .ivy2/
 .ivy2.5.2/
 spark-events/
+
+# --- DuckDB local database / UI state ---
+.duckdb/
+*.duckdb
+*.duckdb.wal
+
+# --- Playwright MCP screenshot/trace scratch ---
+.playwright-mcp/
