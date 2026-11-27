@@ -9,6 +9,7 @@ class Status(StrEnum):
     FOOD_PICKED_UP = "FOOD_PICKED_UP"
     DELIVERED = "DELIVERED"
     CANCELLED = "CANCELLED"
+    IN_PROGRESS = "IN_PROGRESS"
 
 
 def deduplicate_order_events(df: DataFrame) -> DataFrame:

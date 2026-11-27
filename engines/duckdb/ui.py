@@ -16,6 +16,8 @@ PORT = os.getenv("DUCKDB_UI_PORT", "4213")
 
 
 def main() -> int:
+    # get_duckdb_connection registers the views, which is what populates the UI's
+    # object explorer - without them the sidebar shows an empty memory database.
     con = get_duckdb_connection()
     con.execute("INSTALL ui; LOAD ui;")
     con.execute(f"SET ui_local_port = {PORT};")
@@ -23,10 +25,18 @@ def main() -> int:
     # The server is reachable from the Windows browser over WSL2 localhost forwarding.
     con.execute("CALL start_ui_server();")
 
-    print(f"DuckDB UI:  http://localhost:{PORT}")
-    print(f"lakehouse:  {table_uri('')}")
-    print("\ntry:  SELECT * FROM delta_scan('" + table_uri("silver/dim_menu_items") + "');")
-    print("\nctrl-c to stop")
+    tables = con.execute(
+        """SELECT table_schema || '.' || table_name FROM information_schema.tables
+           WHERE table_type = 'VIEW' ORDER BY 1"""
+    ).fetchall()
+
+    print(f"DuckDB UI:  http://localhost:{PORT}", flush=True)
+    print(f"lakehouse:  {table_uri('')}", flush=True)
+    print(f"\n{len(tables)} views registered:", flush=True)
+    for (t,) in tables:
+        print(f"  {t}", flush=True)
+    print("\ntry:  SELECT * FROM silver.dim_menu_items;", flush=True)
+    print("\nctrl-c to stop", flush=True)
 
     # The UI dies with this process, so block until interrupted.
     signal.pause()

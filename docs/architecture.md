@@ -76,6 +76,10 @@ Re-check with `docker stats --no-stream` before adding Spark.
    explicitly so the broker cannot drift out of alignment with the Connect runtime and the
    Phase 2 PySpark connector.
 
+## Querying
+
+See `querying.md` for reading the lakehouse with DuckDB (`make sql`, `make sql-ui`).
+
 ## Operational notes
 
 - `make up` uses `--wait`, so it returns only once every healthcheck passes. This is what

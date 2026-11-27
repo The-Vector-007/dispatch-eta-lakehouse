@@ -31,7 +31,7 @@ down:
 
 ## DuckDB REPL with the delta extension and SeaweedFS secret already configured.
 sql:
-	uv run python -i -c "from engines.duckdb.session import get_duckdb_connection, scan, table_uri; con = get_duckdb_connection(); print('con ready - try: scan(con, \"silver/dim_menu_items\").show()')"
+	uv run python -i -c "from engines.duckdb.session import get_duckdb_connection, scan; con = get_duckdb_connection(); print('views: ' + ', '.join(r[0] for r in con.execute(\"SELECT table_schema||'.'||table_name FROM information_schema.tables WHERE table_type='VIEW' ORDER BY 1\").fetchall()))"
 
 ## DuckDB browser UI, wired to the lakehouse. Open the printed URL on the host.
 sql-ui:
