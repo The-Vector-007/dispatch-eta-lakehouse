@@ -1,19 +1,23 @@
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, Window
 from pyspark.sql.functions import (
     avg,
+    coalesce,
     col,
     count,
+    countDistinct,
+    dayofweek,
+    expr,
     first,
+    hour,
     lit,
-    max as spark_max,
     min as spark_min,
+    max as spark_max,
     round as spark_round,
+    row_number,
     sum as spark_sum,
     to_date,
-    unix_timestamp,
     when,
-    coalesce,
-    countDistinct
+    unix_timestamp
 )
 from engines.spark.transforms.silver_facts import Status
 
@@ -179,6 +183,151 @@ def build_menu_item_performance(
             when(
                 col("units_sold") > 0,
                 spark_round(col("gross_item_revenue") / col("units_sold"), 2),
+            ),
+        )
+    )
+
+def build_dasher_eta_features(
+    fulfillment_df: DataFrame,
+    telemetry_df: DataFrame,
+) -> DataFrame:
+    base_orders = (
+        fulfillment_df.filter(
+            (col("final_status") == Status.DELIVERED)
+            & col("placed_at").isNotNull()
+            & col("picked_up_at").isNotNull()
+            & (col("prep_duration_mins") >= 0)
+            & (col("delivery_duration_mins") >= 0)
+            & (col("total_fulfillment_mins") >= 0)
+        )
+        .select(
+            "order_id",
+            "dasher_id",
+            "merchant_id",
+            "zone_id",
+            "order_date",
+            "placed_at",
+            "picked_up_at",
+            "vehicle_type",
+            "cuisine_type",
+            "prep_time_baseline_mins",
+            "total_amount",
+            "delivery_duration_mins",
+            "total_fulfillment_mins",
+            hour("placed_at").alias("hour"),
+            dayofweek("placed_at").alias("day_of_week"),
+        )
+    )
+
+    # 1. Point-in-time zone supply (latest status per dasher in [placed_at - 15m, placed_at])
+    supply_window = Window.partitionBy("o.order_id", "t.dasher_id").orderBy(
+        col("t.event_timestamp").desc()
+    )
+    ranked_supply = (
+        base_orders.alias("o")
+        .join(
+            telemetry_df.alias("t"),
+            on=(
+                (col("o.zone_id") == col("t.zone_id"))
+                & (col("t.event_timestamp") <= col("o.placed_at"))
+                & (col("t.event_timestamp") >= col("o.placed_at") - expr("INTERVAL 15 MINUTES"))
+            ),
+            how="left",
+        )
+        .select(
+            col("o.order_id").alias("order_id"),
+            col("t.dasher_id").alias("telemetry_dasher_id"),
+            col("t.status").alias("telemetry_status"),
+            row_number().over(supply_window).alias("rn"),
+        )
+    )
+
+    zone_supply = (
+        ranked_supply.filter(col("rn") == 1)
+        .groupBy("order_id")
+        .agg(
+            countDistinct("telemetry_dasher_id").alias("zone_active_dashers_15m"),
+            spark_sum(when(col("telemetry_status") == "AVAILABLE", 1).otherwise(0)).alias(
+                "zone_available_dashers_15m"
+            ),
+            spark_sum(when(col("telemetry_status") == "ON_DELIVERY", 1).otherwise(0)).alias(
+                "zone_busy_dashers_15m"
+            ),
+        )
+        .withColumn(
+            "zone_utilization_rate_15m",
+            when(
+                col("zone_active_dashers_15m") > 0,
+                spark_round(col("zone_busy_dashers_15m") / col("zone_active_dashers_15m"), 4),
+            ),
+        )
+    )
+
+    # 2. Point-in-time zone demand (competing orders in [placed_at - 15m, placed_at])
+    all_orders_slim = fulfillment_df.select(
+        col("order_id").alias("other_order_id"),
+        col("zone_id").alias("other_zone_id"),
+        col("placed_at").alias("other_placed_at"),
+    ).filter(col("other_placed_at").isNotNull())
+
+    zone_demand = (
+        base_orders.alias("o")
+        .join(
+            all_orders_slim,
+            on=(
+                (col("o.zone_id") == col("other_zone_id"))
+                & (col("o.order_id") != col("other_order_id"))
+                & (col("other_placed_at") <= col("o.placed_at"))
+                & (col("other_placed_at") >= col("o.placed_at") - expr("INTERVAL 15 MINUTES"))
+            ),
+            how="left",
+        )
+        .groupBy(col("o.order_id").alias("order_id"))
+        .agg(count("other_order_id").alias("zone_recent_orders_15m"))
+    )
+
+    # 3. Assigned dasher activity in [picked_up_at - 15m, picked_up_at]
+    dasher_activity = (
+        base_orders.alias("o")
+        .join(
+            telemetry_df.alias("t"),
+            on=(
+                (col("o.dasher_id") == col("t.dasher_id"))
+                & (col("t.event_timestamp") <= col("o.picked_up_at"))
+                & (col("t.event_timestamp") >= col("o.picked_up_at") - expr("INTERVAL 15 MINUTES"))
+            ),
+            how="left",
+        )
+        .groupBy(col("o.order_id").alias("order_id"))
+        .agg(
+            count("t.event_id").alias("dasher_pings_15m"),
+            spark_sum(when(col("t.status") == "ON_DELIVERY", 1).otherwise(0)).alias("busy_pings"),
+        )
+        .withColumn(
+            "dasher_busy_ping_ratio_15m",
+            when(
+                col("dasher_pings_15m") > 0,
+                spark_round(col("busy_pings") / col("dasher_pings_15m"), 4),
+            ),
+        )
+        .drop("busy_pings")
+    )
+
+    # 4. Final feature assembly
+    return (
+        base_orders.join(zone_supply, on="order_id", how="left")
+        .join(zone_demand, on="order_id", how="left")
+        .join(dasher_activity, on="order_id", how="left")
+        .withColumn("zone_active_dashers_15m", coalesce(col("zone_active_dashers_15m"), lit(0)))
+        .withColumn("zone_available_dashers_15m", coalesce(col("zone_available_dashers_15m"), lit(0)))
+        .withColumn("zone_busy_dashers_15m", coalesce(col("zone_busy_dashers_15m"), lit(0)))
+        .withColumn("zone_recent_orders_15m", coalesce(col("zone_recent_orders_15m"), lit(0)))
+        .withColumn("dasher_pings_15m", coalesce(col("dasher_pings_15m"), lit(0)))
+        .withColumn(
+            "zone_demand_supply_ratio",
+            when(
+                col("zone_available_dashers_15m") > 0,
+                spark_round(col("zone_recent_orders_15m") / col("zone_available_dashers_15m"), 4),
             ),
         )
     )
