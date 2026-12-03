@@ -58,7 +58,13 @@ def build_feature_frame(
         series = df[col_name].astype("string").fillna("unknown")
         if category_vocab is not None:
             cats = category_vocab[col_name]
-            X[col_name] = pd.Categorical(series, categories=cats)
+            # Null out unseen values *before* constructing the Categorical. Handing
+            # pd.Categorical (or .astype) a non-null value outside `categories` raises
+            # Pandas4Warning -- "deprecated and will raise in a future version" -- on
+            # exactly the unseen-category case this branch exists to serve. Doing the
+            # mapping ourselves keeps the same result (unseen -> NaN) and states the intent.
+            known = series.where(series.isin(cats))
+            X[col_name] = pd.Categorical(known, categories=cats)
             learned_vocab[col_name] = cats
         else:
             cat_series = series.astype("category")

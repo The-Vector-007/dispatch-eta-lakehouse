@@ -107,9 +107,20 @@ def build_zone_daily_kpis(fulfillment_df: DataFrame) -> DataFrame:
                 spark_sum(when(col("final_status") != Status.CANCELLED, col("total_amount")).otherwise(0)),
                 2,
             ).alias("gross_merchandise_value"),
-            spark_round(avg("prep_duration_mins"), 2).alias("avg_prep_mins"),
-            spark_round(avg("delivery_duration_mins"), 2).alias("avg_delivery_mins"),
-            spark_round(avg("total_fulfillment_mins"), 2).alias("avg_total_fulfillment_mins"),
+            # Guard the averages: build_order_fulfillment computes durations by plain
+            # subtraction, so an order with inverted timestamps (delivered before picked up)
+            # carries a negative duration. Cancelled orders are already safe -- their
+            # duration is NULL and avg skips NULLs -- but a negative is a real number and
+            # would drag the mean down silently.
+            spark_round(
+                avg(when(col("prep_duration_mins") >= 0, col("prep_duration_mins"))), 2
+            ).alias("avg_prep_mins"),
+            spark_round(
+                avg(when(col("delivery_duration_mins") >= 0, col("delivery_duration_mins"))), 2
+            ).alias("avg_delivery_mins"),
+            spark_round(
+                avg(when(col("total_fulfillment_mins") >= 0, col("total_fulfillment_mins"))), 2
+            ).alias("avg_total_fulfillment_mins"),
         )
         .withColumn(
             "cancellation_rate",
@@ -191,6 +202,15 @@ def build_dasher_eta_features(
     fulfillment_df: DataFrame,
     telemetry_df: DataFrame,
 ) -> DataFrame:
+    """Point-in-time features for the ETA model, every window anchored on picked_up_at.
+
+    Why pickup and not placement: the target is delivery_duration_mins, which is
+    delivered_at - picked_up_at, so the prediction is made at pickup and everything up to
+    picked_up_at is legitimately knowable. Anchoring some features on placed_at instead
+    created train/serve skew, because ml/predict_eta.py reads the zone and dasher hashes
+    from Redis together at prediction time and derives hour/day_of_week from "now".
+    Keep placed_at in the output: ml/train_eta.py sorts on it for the chronological split.
+    """
     base_orders = (
         fulfillment_df.filter(
             (col("final_status") == Status.DELIVERED)
@@ -214,12 +234,13 @@ def build_dasher_eta_features(
             "total_amount",
             "delivery_duration_mins",
             "total_fulfillment_mins",
-            hour("placed_at").alias("hour"),
-            dayofweek("placed_at").alias("day_of_week"),
+            hour("picked_up_at").alias("hour"),
+            dayofweek("picked_up_at").alias("day_of_week"),
         )
     )
 
-    # 1. Point-in-time zone supply (latest status per dasher in [placed_at - 15m, placed_at])
+    # 1. Point-in-time zone supply (latest status per dasher in
+    #    [picked_up_at - 15m, picked_up_at])
     supply_window = Window.partitionBy("o.order_id", "t.dasher_id").orderBy(
         col("t.event_timestamp").desc()
     )
@@ -229,8 +250,11 @@ def build_dasher_eta_features(
             telemetry_df.alias("t"),
             on=(
                 (col("o.zone_id") == col("t.zone_id"))
-                & (col("t.event_timestamp") <= col("o.placed_at"))
-                & (col("t.event_timestamp") >= col("o.placed_at") - expr("INTERVAL 15 MINUTES"))
+                & (col("t.event_timestamp") <= col("o.picked_up_at"))
+                & (
+                    col("t.event_timestamp")
+                    >= col("o.picked_up_at") - expr("INTERVAL 15 MINUTES")
+                )
             ),
             how="left",
         )
@@ -263,7 +287,10 @@ def build_dasher_eta_features(
         )
     )
 
-    # 2. Point-in-time zone demand (competing orders in [placed_at - 15m, placed_at])
+    # 2. Point-in-time zone demand (competing orders placed in
+    #    [picked_up_at - 15m, picked_up_at]). The predicate still reads the *other* order's
+    #    placement time; only the anchor moved. Self-exclusion is now load-bearing: with a
+    #    pickup anchor an order's own placed_at usually falls inside its own window.
     all_orders_slim = fulfillment_df.select(
         col("order_id").alias("other_order_id"),
         col("zone_id").alias("other_zone_id"),
@@ -277,8 +304,11 @@ def build_dasher_eta_features(
             on=(
                 (col("o.zone_id") == col("other_zone_id"))
                 & (col("o.order_id") != col("other_order_id"))
-                & (col("other_placed_at") <= col("o.placed_at"))
-                & (col("other_placed_at") >= col("o.placed_at") - expr("INTERVAL 15 MINUTES"))
+                & (col("other_placed_at") <= col("o.picked_up_at"))
+                & (
+                    col("other_placed_at")
+                    >= col("o.picked_up_at") - expr("INTERVAL 15 MINUTES")
+                )
             ),
             how="left",
         )

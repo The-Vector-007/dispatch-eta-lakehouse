@@ -4,7 +4,7 @@ COMPOSE := docker compose
 CONNECT := http://localhost:8083
 KAFKA   := /opt/kafka/bin
 
-.PHONY: up register-cdc produce down ps logs topics cdc-status sql sql-ui
+.PHONY: up register-cdc produce down ps logs topics cdc-status sql sql-ui test
 
 ## Bring the stack up and block until every service reports healthy.
 up:
@@ -58,6 +58,10 @@ sql:
 ## DuckDB browser UI, wired to the lakehouse. Open the printed URL on the host.
 sql-ui:
 	uv run python -m engines.duckdb.ui
+
+## Offline unit tests. Needs no Kafka, Postgres, SeaweedFS or Redis.
+test:
+	uv run pytest -v
 
 # --- diagnostics ---
 

@@ -36,3 +36,22 @@ dependencies = [
 # Not a library: `engines.*` is imported from the repo root, nothing is built or installed.
 [tool.uv]
 package = false
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+# package = false above means nothing is installed, so `engines.*` and `ml.*` resolve from
+# the repo root the same way the jobs do. engines/spark/transforms and engines/spark/jobs
+# have no __init__.py -- they are PEP 420 namespace packages.
+pythonpath = ["."]
+testpaths = ["tests"]
+filterwarnings = [
+    "error",
+    # PySpark 4.2.0 warns on pandas >= 3 via require_minimum_pandas_version(). The features
+    # it calls unsupported (toPandas, pandas UDFs, pandas-on-Spark) are unused here; see
+    # "pandas 3.x: works here, but PySpark advises against it" in docs/versions.md.
+    "ignore:PySpark does not yet fully support pandas:FutureWarning",
+]
