@@ -53,3 +53,10 @@ spark-events/
 
 # --- Playwright MCP screenshot/trace scratch ---
 .playwright-mcp/
+
+# --- ML artifacts: models and metrics are build outputs, not source.
+#     ml/train_eta.py writes these under ML_ARTIFACT_DIR (default ml/artifacts/). ---
+ml/artifacts/
+*.ckpt
+*.joblib
+*.pkl

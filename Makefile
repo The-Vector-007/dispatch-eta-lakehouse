@@ -21,9 +21,31 @@ register-cdc:
 	@sleep 3
 	@$(MAKE) --no-print-directory cdc-status
 
-## Stream order lifecycle + dasher telemetry at ~5 events/sec. Ctrl-C to stop.
+ORDERS ?= 400
+SIM_HOURS ?= 4
+SPEED ?= 1
+ORDERS_PER_MIN ?= 4
+HEARTBEAT_SECS ?= 15
+
+.PHONY: backfill produce
+
+# One-shot historical backfill ([now - SIM_HOURS, now]) for Bronze -> Silver -> Gold -> ML training
+backfill:
+	uv run producers/stream_simulator.py \
+		--mode backfill \
+		--orders $(ORDERS) \
+		--sim-hours $(SIM_HOURS) \
+		--seed $$(date +%s)
+
+# Continuous real-time stream starting at now (watermark-safe right after backfill)
+# Accelerate clock for live demos: make produce SPEED=30
 produce:
-	uv run producers/stream_simulator.py
+	uv run producers/stream_simulator.py \
+		--mode live \
+		--speed $(SPEED) \
+		--orders-per-min $(ORDERS_PER_MIN) \
+		--heartbeat-secs $(HEARTBEAT_SECS) \
+		--seed $$(date +%s)
 
 ## Tear down containers and volumes.
 down:

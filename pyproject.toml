@@ -15,6 +15,22 @@ dependencies = [
     "redis>=5.0",
     # in-process SQL over the Delta tables; read-only, Spark owns the writes
     "duckdb>=2.0.1",
+    # ML (ml/). None of these constrain the Spark chain above: base pyspark declares no
+    # pandas/numpy/pyarrow requirement -- those sit behind extras (sql, connect,
+    # pandas-on-spark) that are not installed -- and nothing here uses toPandas or a
+    # pandas UDF, so pandas 3 and numpy 2 stay confined to ml/.
+    # deltalake is delta-rs: a third S3 client beside Spark's S3A and DuckDB's httpfs, used
+    # to read the gold table straight into pandas without starting a JVM. Reads only;
+    # Spark still owns every Delta write.
+    # The [pyarrow] extra is not optional in practice: deltalake's core is arro3-based, but
+    # DeltaTable.to_pandas() raises ImportError without pyarrow. No conflict -- pyspark's
+    # own pyarrow>=18.0.0 lives in its uninstalled `sql` extra, and we resolve 26.x.
+    "lightgbm>=4.7.0",
+    "pandas>=3.1.2",
+    "numpy>=2.5.5",
+    "deltalake[pyarrow]>=1.7.0",
+    "scikit-learn>=1.9.1",
+    "psycopg[binary]>=3.3.9",
 ]
 
 # Not a library: `engines.*` is imported from the repo root, nothing is built or installed.
