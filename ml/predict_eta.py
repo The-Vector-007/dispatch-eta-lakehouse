@@ -14,7 +14,7 @@ import redis
 from ml.features import (
     REDIS_COUNT_DEFAULTS,
     REDIS_RATIO_FEATURES,
-    build_feature_frame,
+    build_feature_vector,
     parse_redis_float,
     spark_dayofweek,
 )
@@ -41,12 +41,15 @@ class ETAPredictor:
         self.booster = lgb.Booster(model_file=str(model_path))
         self.metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
         self.category_vocab: dict[str, list[str]] = self.metadata["category_vocab"]
-        self.redis = redis.Redis(
+        
+        pool = redis.ConnectionPool(
             host=redis_host,
             port=redis_port,
             decode_responses=True,
             socket_timeout=1.0,
+            max_connections=32,
         )
+        self.redis = redis.Redis(connection_pool=pool)
     
     def fetch_online_features(
         self, zone_id: str, dasher_id: str
@@ -91,7 +94,7 @@ class ETAPredictor:
             row[feat] = parse_redis_float(merged_redis.get(feat), default=np.nan)
             
         t1 = time.perf_counter()
-        X, _ = build_feature_frame(pd.DataFrame([row]), category_vocab=self.category_vocab)
+        X = build_feature_vector(row, category_vocab=self.category_vocab)
         raw_pred = float(self.booster.predict(X)[0])
         predicted_mins = round(max(0.0, raw_pred), 4)
         inference_ms = (time.perf_counter() - t1) * 1000.0

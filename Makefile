@@ -76,3 +76,10 @@ topics:
 
 cdc-status:
 	@curl -sS $(CONNECT)/connectors/marketplace-ops-connector/status | python3 -m json.tool
+
+# -- FAST API --
+
+.PHONY: serve
+
+serve:
+	uv run uvicorn serving.app:app --host 0.0.0.0 --port 8000 --reload

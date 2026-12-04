@@ -76,6 +76,24 @@ def build_feature_frame(
         
     return X[FEATURE_COLUMNS], learned_vocab
 
+def build_feature_vector(
+    row: dict[str, float | str | None],
+    category_vocab: dict[str, list[str]],
+) -> np.ndarray:
+    """Encode a single feature dict into a (1, N) float64 array for sub-ms LightGBM inference."""
+    values: list[float] = []
+    for col_name in CATEGORICAL_FEATURES:
+        vocab = category_vocab[col_name]
+        val = str(row.get(col_name) or "unknown")
+        values.append(float(vocab.index(val)) if val in vocab else np.nan)
+
+    for col_name in NUMERIC_FEATURES:
+        raw = row.get(col_name)
+        values.append(np.nan if raw is None else float(raw))
+
+    return np.asarray([values], dtype=np.float64)
+
+
 def parse_redis_float(raw: str | None, default: float = np.nan) -> float:
     if raw is None or raw == "" or raw.lower() == "none":
         return default

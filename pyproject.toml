@@ -31,6 +31,8 @@ dependencies = [
     "deltalake[pyarrow]>=1.7.0",
     "scikit-learn>=1.9.1",
     "psycopg[binary]>=3.3.9",
+    "fastapi>=0.165.1",
+    "uvicorn[standard]>=0.55.0",
 ]
 
 # Not a library: `engines.*` is imported from the repo root, nothing is built or installed.
