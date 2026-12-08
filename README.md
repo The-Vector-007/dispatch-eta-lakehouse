@@ -2,8 +2,7 @@
 
 A full three-sided food-delivery data platform that runs entirely on one laptop for $0: Postgres CDC and a causal event simulator feed a Kafka → Bronze → Silver → Gold medallion lakehouse on Delta Lake, which trains a LightGBM delivery-time model. The same features are computed a second time as a streaming online store in Redis, so the model scores live requests in **~1.3 ms** through FastAPI with no training-serving skew.
 
-<!-- Replace OWNER/REPO once the remote exists. -->
-[![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/REPO/actions/workflows/ci.yml)
+[![CI](https://github.com/The-Vector-007/dispatch-eta-lakehouse/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/The-Vector-007/dispatch-eta-lakehouse/actions/workflows/ci.yml)
 
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![PySpark](https://img.shields.io/badge/PySpark-4.2.0-E25A1C?logo=apachespark&logoColor=white)
