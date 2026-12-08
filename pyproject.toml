@@ -43,6 +43,7 @@ package = false
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "pytest>=9.2.0",
 ]
 

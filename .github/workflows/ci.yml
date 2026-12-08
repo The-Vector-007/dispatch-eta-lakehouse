@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: pytest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # PySpark 4.2 needs a JVM. docs/versions.md pins temurin 21 locally via .mise.toml;
+      # Spark 4.x supports 17 and 21, so CI on 17 is valid but is not byte-for-byte the
+      # local toolchain. JAVA_HOME is what PySpark reads to launch the driver.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      # The Delta jar is pulled through Ivy on first SparkSession build, which is the one
+      # moment the suite is not offline. Caching it keeps CI off Maven Central on reruns
+      # and removes a flaky network dependency.
+      - name: Cache Spark Ivy jars
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.ivy2
+            ~/.ivy2.5.2
+          key: ivy-${{ runner.os }}-delta-spark_2.13-4.4.1
+          restore-keys: ivy-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Run tests
+        run: uv run pytest -v

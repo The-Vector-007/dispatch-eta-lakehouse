@@ -63,6 +63,30 @@ sql-ui:
 test:
 	uv run pytest -v
 
+# --- batch pipeline ---
+
+.PHONY: pipeline reset-events
+
+## Rebuild everything downstream of Kafka: Bronze -> Silver facts -> Gold -> model.
+## Every job terminates on its own -- bronze_ingest and silver_facts use
+## trigger(availableNow=True) then awaitTermination() and spark.stop(), and gold is plain
+## batch -- so no --once flag is needed and make advances only on a zero exit.
+## Dimensions are not in this chain on purpose: silver/dim_* comes from Debezium, so its
+## lifecycle is `make register-cdc` + jobs.silver_dims, not an event replay.
+pipeline:
+	uv run python -m engines.spark.jobs.bronze_ingest
+	uv run python -m engines.spark.jobs.silver_facts
+	uv run python -m engines.spark.jobs.gold
+	uv run python -m ml.train_eta
+	@echo "pipeline complete. model artifacts in ml/artifacts/"
+
+## Destructive: wipe event Bronze/Silver-fact/Gold tables and the event checkpoints,
+## recreate the two event topics at 3 partitions, and flush Redis. CDC dimensions in
+## silver/dim_* are preserved. Run `uv run python scripts/reset_events.py` with no flags
+## first to see the plan without changing anything.
+reset-events:
+	uv run python scripts/reset_events.py --yes
+
 # --- diagnostics ---
 
 ps:
