@@ -61,6 +61,9 @@ flowchart TB
     TRAIN -- "eta_model.txt + metadata.json" --> API
 ```
 
+Layer-by-layer design notes — what each medallion tier guarantees and the contracts between
+them — are in [docs/architecture.md](docs/architecture.md).
+
 ---
 
 ## Key engineering decisions
@@ -76,6 +79,11 @@ flowchart TB
 ---
 
 ## Live proof
+
+Offline, the shipped model (`ml/artifacts/metadata.json`, Delta version 2) scores a
+**validation MAE of 1.24 minutes** (RMSE 1.56) predicting `delivery_duration_mins` on a
+chronological 281/71 split of 352 delivered orders — and serves that prediction live in
+**1.28 ms**.
 
 ![Live dispatch and ETA prediction](docs/images/dashboard_live.png)
 *Live Redis zone supply/demand on a 15-minute window (TTL counting down), and a prediction served in 1.39 ms with both cache sides hit.*
@@ -145,27 +153,39 @@ Gold routes return `503` when the Delta scan fails, so object-store trouble read
 
 ## Quickstart
 
-Requires Docker, [mise](https://mise.jdx.dev) and [uv](https://docs.astral.sh/uv/). `mise` provisions Python 3.12.14 and Temurin 21 (PySpark needs the JVM); `uv sync` builds the venv.
+Requires Docker, [mise](https://mise.jdx.dev) and [uv](https://docs.astral.sh/uv/). `mise` provisions Python 3.12.14 and Temurin 21 (PySpark needs the JVM); `uv sync` builds the venv. Every version pin and the failure it prevents is documented in [docs/versions.md](docs/versions.md).
 
 ```bash
-make up            # start Kafka, Postgres, Debezium, SeaweedFS, Redis; wait for healthy
-make register-cdc  # register the Debezium connector (idempotent)
+make up              # start Kafka, Postgres, Debezium, SeaweedFS, Redis; wait for healthy
+make register-cdc    # register the Debezium connector (idempotent)
+make silver-dims     # build silver/dim_* from CDC          [exits on its own]
 
-make backfill      # 4 hours of simulated history into Kafka
-make pipeline      # Bronze -> Silver facts -> Gold -> LightGBM; each stage exits on its own
+make backfill        # 4 hours of simulated history into Kafka
+make pipeline        # Bronze -> Silver facts -> Gold -> LightGBM   [exits on its own]
 
-make serve         # FastAPI on :8000  (docs at /docs)
-make dashboard     # Streamlit ops dashboard on :8501
-make produce       # continuous live stream, to keep the Redis feature store warm
+make serve           # FastAPI on :8000  (docs at /docs)    [runs until ctrl-c]
+make dashboard       # Streamlit ops dashboard on :8501     [runs until ctrl-c]
+
+make online-features # Kafka -> Redis feature store         [runs until ctrl-c]
+make produce         # continuous live stream               [runs until ctrl-c]
 ```
 
-Run `python -m engines.spark.jobs.online_features` alongside `make produce` to populate the
-online store; `make serve` degrades gracefully to cold-start defaults without it.
+**`make silver-dims` has to run before `make pipeline` on a fresh clone** — `gold` joins
+against `silver/dim_merchants`, `dim_dashers` and `dim_menu_items`, and the event replay in
+`make pipeline` never builds them. It terminates by itself (`trigger(availableNow=True)`), so
+re-run it whenever the Postgres reference data changes.
+
+The last four targets each run until interrupted, so give them their own terminals.
+`make online-features` and `make produce` are the pair that keeps the Redis online store warm
+(features carry a 30-minute TTL); `make serve` degrades gracefully to cold-start defaults
+without them.
 
 | Command | What it does |
 |---|---|
+| `make silver-dims` | Build `silver/dim_*` from the Debezium CDC topics; exits on its own |
+| `make online-features` | Stream Kafka → Redis feature store; runs until `ctrl-c` |
 | `make test` | 112 offline tests — no Kafka, Postgres, S3 or Redis |
-| `make sql` / `make sql-ui` | DuckDB REPL / browser UI, pre-wired to the lakehouse |
+| `make sql` / `make sql-ui` | DuckDB REPL / browser UI, pre-wired to the lakehouse — see [docs/querying.md](docs/querying.md) |
 | `make topics` / `make cdc-status` / `make logs` | Diagnostics |
 | `make reset-events` | Wipe event Bronze/Silver/Gold + event checkpoints, recreate topics, flush Redis — **keeps CDC dimensions** |
 | `make down` | Tear down containers **and volumes** |

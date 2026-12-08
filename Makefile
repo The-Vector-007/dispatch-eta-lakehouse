@@ -65,7 +65,20 @@ test:
 
 # --- batch pipeline ---
 
-.PHONY: pipeline reset-events
+.PHONY: silver-dims online-features pipeline reset-events
+
+## Build the CDC dimensions (silver/dim_*) from the Debezium topics. Exits on its own:
+## every query uses trigger(availableNow=True). Run once after `make register-cdc`,
+## and again whenever Postgres reference data changes. Not part of `make pipeline`,
+## which replays events only.
+silver-dims:
+	uv run python -m engines.spark.jobs.silver_dims
+
+## Stream the Redis online feature store (feature:zone:*, feature:dasher:*).
+## Runs CONTINUOUSLY on a 10-second processing-time trigger -- ctrl-c to stop.
+## Pair it with `make produce` to keep the 30-minute feature TTLs warm.
+online-features:
+	uv run python -m engines.spark.jobs.online_features
 
 ## Rebuild everything downstream of Kafka: Bronze -> Silver facts -> Gold -> model.
 ## Every job terminates on its own -- bronze_ingest and silver_facts use
