@@ -33,6 +33,8 @@ dependencies = [
     "psycopg[binary]>=3.3.9",
     "fastapi>=0.165.1",
     "uvicorn[standard]>=0.55.0",
+    "streamlit>=1.68.0",
+    "httpx>=0.29.0",
 ]
 
 # Not a library: `engines.*` is imported from the repo root, nothing is built or installed.

@@ -83,3 +83,9 @@ cdc-status:
 
 serve:
 	uv run uvicorn serving.app:app --host 0.0.0.0 --port 8000 --reload
+
+# -- STREAMLIT DASHBOARD --
+.PHONY: dashboard
+
+dashboard:
+	uv run streamlit run serving/dashboard.py --server.port 8501
